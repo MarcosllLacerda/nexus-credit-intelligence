@@ -39,6 +39,9 @@ import {
 } from "./types";
 import {
   axis,
+  categoryTick,
+  categoryAxisWidth,
+  SelectedModel,
   Bars,
   blue,
   calibratorLabel,
@@ -157,7 +160,12 @@ function Contributions({ value }: { value: Explanation }) {
           >
             <CartesianGrid stroke="#282e39" horizontal={false} />
             <XAxis type="number" tick={axis} tickFormatter={(v) => n(v, 2)} />
-            <YAxis type="category" dataKey="name" tick={axis} width={142} />
+            <YAxis
+              type="category"
+              dataKey="name"
+              tick={categoryTick}
+              width={categoryAxisWidth}
+            />
             <ReferenceLine x={0} stroke="#7888a1" strokeDasharray="4 3" />
             <Tooltip
               contentStyle={tooltip}
@@ -574,6 +582,7 @@ export function ModelLab({ meta }: { meta: Meta }) {
               x="x"
               series={[{ key: "y", name: labels[chart], color: blue }]}
               unit
+              roc={chart === "roc"}
               baseline={chart === "roc" || chart === "calibration"}
             />
           )}
@@ -658,7 +667,7 @@ export function ModelLab({ meta }: { meta: Meta }) {
                   setScope("validation");
                 }}
               >
-                {r.name}
+                {r.name} {r.id === meta.model.id && <SelectedModel />}
               </button>,
               r.group,
               n(r.feature_count),

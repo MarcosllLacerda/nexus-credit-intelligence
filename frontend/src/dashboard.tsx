@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import type { Meta, Models, Monitor, Monthly, Risk, Summary } from "./types";
 import {
+  adjustedP,
+  SelectedModel,
   Bars,
   blue,
   compact,
@@ -54,16 +56,21 @@ const monthlyHeads = [
 ];
 const counts = [{ key: "count", name: "Clientes", color: blue }] as const;
 
-function ModelRows({ data }: { data: Models }) {
+function ModelRows({ data, selected }: { data: Models; selected: string }) {
   const leaders = [...data.experiments]
     .filter((r) => r.eligible && "BCD".includes(r.group))
     .sort((a, b) => b.validation.roc_auc - a.validation.roc_auc)
     .slice(0, 5);
+  const champion = data.experiments.find((row) => row.id === selected);
+  if (champion && !leaders.some((row) => row.id === selected))
+    leaders.push(champion);
   return (
     <Table
       heads={["Modelo", "Conjunto", "ROC-AUC", "AP", "Brier"]}
       rows={leaders.map((r) => [
-        r.name,
+        <span key={r.id}>
+          {r.name} {r.id === selected && <SelectedModel />}
+        </span>,
         r.group,
         n(r.validation.roc_auc, 4),
         n(r.validation.ap, 4),
@@ -218,7 +225,7 @@ export function Executive({ data, meta }: { data: Summary; meta: Meta }) {
           }
         >
           {ml.data ? (
-            <ModelRows data={ml.data} />
+            <ModelRows data={ml.data} selected={meta.model.id} />
           ) : (
             <Status error={ml.error} retry={ml.retry} />
           )}
@@ -238,6 +245,7 @@ export function Executive({ data, meta }: { data: Summary; meta: Meta }) {
               series={[{ key: "y", name: "Sensibilidade", color: blue }]}
               unit
               baseline
+              roc
             />
           ) : (
             <Status error={ml.error} retry={ml.retry} />
@@ -271,7 +279,7 @@ export function Executive({ data, meta }: { data: Summary; meta: Meta }) {
                 .map((r) => [
                   feature(r.feature),
                   n(r.rank_biserial, 3),
-                  r.q.toExponential(2),
+                  adjustedP(r.q),
                 ])}
             />
           ) : (
@@ -489,13 +497,19 @@ export function RiskIntelligence({ data }: { data: Summary }) {
           title="Distribuição de probabilidades"
           subtitle="PD de um mês · validação"
         >
-          <Bars data={data.histograms.pd} category="bin" series={[...counts]} />
+          <Bars
+            angledBins
+            data={data.histograms.pd}
+            category="bin"
+            series={[...counts]}
+          />
         </Panel>
         <Panel
           title="Distribuição do score"
           subtitle="Escala didática de 300 a 850 · validação"
         >
           <Bars
+            angledBins
             data={data.histograms.score}
             category="bin"
             series={[{ key: "count", name: "Clientes", color: teal }]}
@@ -595,7 +609,7 @@ export function RiskIntelligence({ data }: { data: Summary }) {
               n(r.event_median, 2),
               n(r.control_median, 2),
               n(r.rank_biserial, 3),
-              r.q.toExponential(2),
+              adjustedP(r.q),
               r.ci.map((v) => n(v, 2)).join(" a "),
             ])}
           />

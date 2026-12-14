@@ -126,6 +126,12 @@ test("visita os oito módulos e executa os fluxos principais", async ({
         .getByRole("combobox", { name: "Calibrador" })
         .selectOption("sigmoid");
       await scope.selectOption("test");
+      await expect(
+        page.getByText("FPR · Taxa de falsos positivos"),
+      ).toBeVisible();
+      await expect(
+        page.getByText("TPR · Taxa de verdadeiros positivos"),
+      ).toBeVisible();
     } else if (id === "06-explainability") {
       await expect(
         page.getByRole("heading", { name: "Auditoria de equidade" }),
@@ -137,6 +143,10 @@ test("visita os oito módulos e executa os fluxos principais", async ({
       await expect(page.getByRole("cell", { name: "30–39" })).toBeVisible();
       await expect(
         page.getByRole("columnheader", { name: "PD − evento [IC 95%]" }),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Explicar", exact: true }).click();
+      await expect(
+        page.getByRole("img", { name: "Decomposição acumulada da previsão" }),
       ).toBeVisible();
     } else if (id === "07-policy-simulator") {
       await page.getByRole("button", { name: "Simular política" }).click();
@@ -157,6 +167,21 @@ test("visita os oito módulos e executa os fluxos principais", async ({
         page.getByRole("heading", { name: "Composição do status de setembro" }),
       ).toBeVisible();
     }
+    await expect
+      .poll(() =>
+        page
+          .locator(".chart svg.recharts-surface clipPath rect")
+          .evaluateAll(
+            (rectangles) =>
+              rectangles.length > 0 &&
+              rectangles.every(
+                (rectangle) =>
+                  Number(rectangle.getAttribute("width")) > 0 &&
+                  Number(rectangle.getAttribute("height")) > 0,
+              ),
+          ),
+      )
+      .toBe(true);
     await capture(page, id);
   }
   expect(pageErrors).toEqual([]);

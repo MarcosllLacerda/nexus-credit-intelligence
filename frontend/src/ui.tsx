@@ -13,6 +13,7 @@ import {
   PieChart,
   ReferenceLine,
   ResponsiveContainer,
+  Text,
   Tooltip,
   XAxis,
   YAxis,
@@ -23,10 +24,71 @@ export const blue = "#6186ff";
 export const teal = "#42bfb0";
 export const palette = ["#567cff", "#36b9ad", "#efb762", "#e97b83"];
 export const axis = {
-  fontSize: 10,
-  fill: "#99a2b3",
+  fontSize: 11,
+  fill: "#aeb9cd",
   fontFamily: "IBM Plex Mono, monospace",
 };
+export const categoryAxisWidth = 156;
+export function categoryTick({
+  x,
+  y,
+  payload,
+}: {
+  x?: number;
+  y?: number;
+  payload?: { value: string };
+}) {
+  return (
+    <Text
+      x={x}
+      y={y}
+      width={categoryAxisWidth - 16}
+      textAnchor="end"
+      verticalAnchor="middle"
+      style={axis}
+    >
+      {payload?.value}
+    </Text>
+  );
+}
+
+function columnTick({
+  x,
+  y,
+  payload,
+}: {
+  x?: number;
+  y?: number;
+  payload?: { value: string };
+}) {
+  return (
+    <Text
+      x={x}
+      y={y}
+      width={54}
+      textAnchor="middle"
+      verticalAnchor="start"
+      style={axis}
+    >
+      {payload?.value}
+    </Text>
+  );
+}
+
+export function adjustedP(value: number) {
+  return value === 0 ? (
+    <span title="Valor abaixo da faixa representável no cálculo">
+      Underflow numérico
+    </span>
+  ) : (
+    value.toExponential(2).replace(".", ",")
+  );
+}
+
+export function SelectedModel() {
+  return <span className="selected-model">Selecionado</span>;
+}
+
 const grid = "#282e39";
 export const n = (value: number | null | undefined, digits = 0) =>
   value == null
@@ -306,7 +368,7 @@ export function Trend({
           <YAxis
             tickFormatter={compact}
             tick={axis}
-            width={56}
+            width={67}
             axisLine={false}
             tickLine={false}
             domain={[0, "auto"]}
@@ -444,12 +506,14 @@ export function Bars<T extends object>({
   series,
   format = compact,
   horizontal = false,
+  angledBins = false,
 }: {
   data: T[];
   category: keyof T & string;
   series: { key: keyof T & string; name: string; color: string }[];
   format?: (v: number) => string;
   horizontal?: boolean;
+  angledBins?: boolean;
 }) {
   return (
     <div className="chart standard">
@@ -457,7 +521,7 @@ export function Bars<T extends object>({
         <BarChart
           data={data as ChartRow[]}
           layout={horizontal ? "vertical" : "horizontal"}
-          margin={{ left: 0, right: 14, top: 12, bottom: 6 }}
+          margin={{ left: 0, right: 26, top: 12, bottom: 6 }}
         >
           <CartesianGrid
             stroke={grid}
@@ -468,17 +532,21 @@ export function Bars<T extends object>({
           <XAxis
             type={horizontal ? "number" : "category"}
             dataKey={horizontal ? undefined : category}
-            tick={axis}
+            tick={horizontal || angledBins ? axis : columnTick}
             tickFormatter={horizontal ? (v) => format(v) : undefined}
+            angle={angledBins ? -45 : 0}
+            textAnchor={angledBins ? "end" : "middle"}
+            height={angledBins ? 57 : horizontal ? 30 : 39}
+            minTickGap={8}
             axisLine={false}
             tickLine={false}
           />
           <YAxis
             type={horizontal ? "category" : "number"}
             dataKey={horizontal ? category : undefined}
-            tick={axis}
+            tick={horizontal ? categoryTick : axis}
             tickFormatter={horizontal ? undefined : (v) => format(v)}
-            width={horizontal ? 126 : 47}
+            width={horizontal ? categoryAxisWidth : 65}
             axisLine={false}
             tickLine={false}
           />
@@ -521,6 +589,7 @@ export function Lines<T extends object>({
   yFormat = pct,
   unit = false,
   baseline = false,
+  roc = false,
 }: {
   data: T[];
   x: keyof T & string;
@@ -529,18 +598,30 @@ export function Lines<T extends object>({
   yFormat?: (v: number) => string;
   unit?: boolean;
   baseline?: boolean;
+  roc?: boolean;
 }) {
   return (
     <div className="chart standard">
       <ResponsiveContainer width="100%" height="100%">
         <LineChart
           data={data}
-          margin={{ left: 4, right: 20, top: 12, bottom: 7 }}
+          margin={{ left: 4, right: 26, top: 12, bottom: 7 }}
         >
           <CartesianGrid stroke={grid} strokeDasharray="4 4" />
           <XAxis
             type="number"
             dataKey={x}
+            height={roc ? 40 : 30}
+            label={
+              roc
+                ? {
+                    value: "FPR · Taxa de falsos positivos",
+                    position: "insideBottom",
+                    fill: axis.fill,
+                    fontSize: 11,
+                  }
+                : undefined
+            }
             tick={axis}
             domain={unit ? [0, 1] : ["dataMin", "dataMax"]}
             tickFormatter={(v) => xFormat(v)}
@@ -552,7 +633,19 @@ export function Lines<T extends object>({
             tick={axis}
             domain={unit ? [0, 1] : ["auto", "auto"]}
             tickFormatter={(v) => yFormat(v)}
-            width={55}
+            width={roc ? 83 : 65}
+            label={
+              roc
+                ? {
+                    value: "TPR · Taxa de verdadeiros positivos",
+                    angle: -90,
+                    position: "insideLeft",
+                    style: { textAnchor: "middle" },
+                    fill: axis.fill,
+                    fontSize: 11,
+                  }
+                : undefined
+            }
             axisLine={false}
             tickLine={false}
           />
