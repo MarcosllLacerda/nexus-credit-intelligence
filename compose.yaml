@@ -1,0 +1,26 @@
+services:
+  app:
+    image: nexus-credit:local
+    build: .
+    ports:
+      - "127.0.0.1:8100:8100"
+    volumes:
+      - nexus-runtime:/runtime
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json, urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8100/api/health'))['ready']"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  pipeline:
+    image: nexus-credit:local
+    build: .
+    profiles: [pipeline]
+    volumes:
+      - nexus-runtime:/runtime
+      - ${NEXUS_DATA_DIR:-./runtime/input}:/input:ro
+    entrypoint: ["python", "-m", "nexus"]
+    command: ["all", "--profile", "demo"]
+
+volumes:
+  nexus-runtime:

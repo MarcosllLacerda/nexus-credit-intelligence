@@ -1,0 +1,8 @@
+name: nexus_credit
+version: 1.0.0
+config-version: 2
+profile: nexus_credit
+model-paths: [models]
+models:
+  nexus_credit:
+    +materialized: table

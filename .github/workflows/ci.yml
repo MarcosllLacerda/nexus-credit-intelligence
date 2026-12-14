@@ -1,0 +1,46 @@
+name: Nexus CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    env:
+      NEXUS_RUNTIME: ${{ github.workspace }}/runtime/ci
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: python -m pip install -r requirements.txt -c constraints.txt
+      - run: ruff check nexus tests
+      - run: python -m nexus all --profile demo
+      - run: python -m pytest -q
+        env:
+          NEXUS_INTEGRATION: '1'
+      - run: npm ci && npm run build
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: Browser tests
+        run: |
+          python -m uvicorn nexus.api:app --port 8100 >/tmp/nexus-api.log 2>&1 &
+          npm --prefix frontend run preview >/tmp/nexus-web.log 2>&1 &
+          curl -fsS --retry 25 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/api/health
+          npm --prefix frontend test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-test-results
+          path: frontend/test-results
