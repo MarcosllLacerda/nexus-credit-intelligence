@@ -60,7 +60,8 @@ def test_scoring_attribution_policy_and_monitoring(built):
     assert simulation["accepted"] == 0 and simulation["el"] == 0
     drift = built.get("/api/monitoring?scenario=missing&intensity=.5").json()
     assert drift["labeled"] is False and drift["performance"] is None
-    assert next(r for r in drift["distributions"] if r["feature"] == "pay_amt1")["missing_candidate"] > 0.4
+    payments = next(row for row in drift["distributions"] if row["feature"] == "pay_amt1")
+    assert payments["missing_candidate"] == pytest.approx(0.5, abs=0.5 / drift["rows"])
 
 
 @pytest.mark.integration

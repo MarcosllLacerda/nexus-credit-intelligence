@@ -391,7 +391,10 @@ def monitoring(credit, reference, candidate, scenario, intensity):
         candidate[PAY] *= 1 - intensity
     elif scenario == "missing":
         rng = np.random.default_rng(SEED)
-        candidate[PAY] = candidate[PAY].mask(rng.random((len(candidate), len(PAY))) < intensity)
+        missing_count = round(len(candidate) * intensity)
+        for field in PAY:
+            selected = rng.choice(candidate.index, size=missing_count, replace=False)
+            candidate.loc[selected, field] = np.nan
     elif scenario == "composition":
         size = max(2, int(len(candidate) * (1 - intensity * 0.8)))
         candidate = candidate.nlargest(size, "limit_bal")
