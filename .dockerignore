@@ -1,0 +1,12 @@
+.git
+.venv
+runtime
+frontend/node_modules
+frontend/dist
+frontend/test-results
+warehouse/logs
+warehouse/target
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+docs/screenshots

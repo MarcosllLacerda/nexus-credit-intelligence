@@ -1,0 +1,39 @@
+version: 2
+models:
+  - name: dim_customer
+    description: One row per anonymized source customer.
+    columns:
+      - name: id
+        data_tests: [unique, not_null]
+  - name: dim_month
+    description: April to September 2005, the six observed months.
+    columns:
+      - name: month
+        data_tests: [unique, not_null]
+  - name: fact_credit_snapshot
+    description: One September snapshot per customer. Limit is counted here once.
+    columns:
+      - name: id
+        data_tests: [unique, not_null]
+      - name: default_next_month
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+  - name: fact_monthly_credit_behavior
+    description: One row per customer per observed month.
+    columns:
+      - name: id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_customer')
+                field: id
+      - name: month
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_month')
+                field: month
