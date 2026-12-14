@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from nexus.analytics import ARTIFACTS, explain, load_json, monitoring, policy, records
-from nexus.data import BILL, FIN, PAY, ROOT, STATUS, features
+from nexus.data import BILL, FIN, MONTHS, PAY, ROOT, STATUS, TARGET, features
 from nexus.model import BAND_EDGES, MODEL_DIR, load_inputs, load_model, risk_band, score
 from nexus.warehouse import MARTS, connect
 
@@ -34,6 +34,13 @@ def artifact(path):
         raise HTTPException(503, "Artefatos indisponíveis. Execute o pipeline Nexus.") from error
 
 
+def optional_artifact(path):
+    try:
+        return load_json(path)
+    except FileNotFoundError:
+        return None
+
+
 @lru_cache(maxsize=1)
 def model():
     try:
@@ -47,8 +54,10 @@ def cohorts():
     model()
     try:
         val = pd.read_parquet(ARTIFACTS / "validation_cohort.parquet")
-        frame, _, split = load_inputs()
-    except FileNotFoundError as error:
+        frame, _, split = load_inputs(("train", "validation"))
+        if not val.index.is_unique or set(val.index) != set(split["validation"]):
+            raise ValueError("A coorte de simulação não corresponde à validação.")
+    except (FileNotFoundError, ValueError) as error:
         raise HTTPException(503, "Coortes indisponíveis. Execute a etapa publish-data.") from error
     return val, frame.loc[split["train"]]
 
@@ -95,21 +104,34 @@ def risk():
         "pd": s["histograms"]["pd"],
         "score": s["histograms"]["score"],
         "statistics": artifact(ARTIFACTS / "statistics.json"),
+        "relationships": optional_artifact(ARTIFACTS / "risk_relationships.json"),
     }
 
 
 @app.get("/api/models")
 def models():
-    experiments = artifact(MODEL_DIR / "experiments.json")
+    manifest = artifact(MODEL_DIR / "manifest.json")
+    evaluation = artifact(MODEL_DIR / "evaluation.json")
+    if evaluation["model_sha256"] != manifest["model_sha256"]:
+        raise HTTPException(503, "Avaliação incompatível com o modelo congelado.")
     return {
-        "experiments": experiments,
-        "evaluation": artifact(MODEL_DIR / "evaluation.json"),
+        "experiments": artifact(MODEL_DIR / "experiments.json"),
+        "evaluation": evaluation,
         "validation": artifact(MODEL_DIR / "validation.json"),
         "champion_validation": {
             "metrics": artifact(ARTIFACTS / "validation_metrics.json"),
             "curves": artifact(ARTIFACTS / "validation_curves.json"),
+            "intervals": optional_artifact(ARTIFACTS / "validation_intervals.json") or {},
         },
     }
+
+
+@app.get("/api/development-audit")
+def development_audit():
+    report = artifact(ARTIFACTS / "development_audit.json")
+    if report["model_sha256"] != artifact(MODEL_DIR / "manifest.json")["model_sha256"]:
+        raise HTTPException(503, "Diagnósticos incompatíveis com o modelo congelado.")
+    return report
 
 
 @app.get("/api/explainability")
@@ -126,7 +148,11 @@ def fairness():
 def dictionary():
     return {
         "predictors": FIN,
-        "months_for_inputs": ["2005-04", "2005-05", "2005-06", "2005-07", "2005-08", "2005-09"],
+        "months_for_inputs": MONTHS,
+        "monthly_fields": [
+            {"month": month, "statement": statement, "payment": payment, "status": status}
+            for month, statement, payment, status in zip(MONTHS, BILL, PAY, STATUS, strict=True)
+        ],
         "currency": "TWD",
         "target": "default_next_month",
         "statement": "Fatura na data de observação.",
@@ -146,6 +172,7 @@ def portfolio(
     size: int = Query(6, ge=1, le=50),
     sort: Literal["month", "bills", "payments", "delay_rate"] = "month",
     direction: Literal["asc", "desc"] = "asc",
+    download: bool = False,
 ):
     artifact(ARTIFACTS / "summary.json")
     # ORDER BY identifiers are selected from the Literal allowlist. Filter values are bound parameters.
@@ -160,11 +187,12 @@ def portfolio(
                     JOIN read_parquet(?) cohort ON m.id = cohort.id
                     WHERE (? IS NULL OR m.month = ?) AND cohort.risk = ? GROUP BY m.month"""
             params = [str(ARTIFACTS / "validation_cohort.parquet"), month, month, band]
+        ordered = f"SELECT * FROM ({base}) ORDER BY {sort} {direction}, month"
+        if download:
+            csv = conn.execute(ordered, params).df().to_csv(index=False)
+            return csv_response(csv, "carteira_mensal.csv")
         total = conn.execute(f"SELECT count(*) FROM ({base})", params).fetchone()[0]
-        page_data = conn.execute(
-            f"SELECT * FROM ({base}) ORDER BY {sort} {direction}, month LIMIT ? OFFSET ?",
-            [*params, size, (page - 1) * size],
-        ).df()
+        page_data = conn.execute(ordered + " LIMIT ? OFFSET ?", [*params, size, (page - 1) * size]).df()
     return {
         "items": records(page_data),
         "total": total,
@@ -276,6 +304,14 @@ def monitoring_scenario(
     return monitoring(model()[0], reference, val, scenario, intensity)
 
 
+def csv_response(contents, filename):
+    return StreamingResponse(
+        io.StringIO(contents),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @app.get("/api/export/{mart}")
 def export(mart: str):
     if mart not in MARTS:
@@ -283,11 +319,7 @@ def export(mart: str):
     artifact(ARTIFACTS / "summary.json")
     with connect() as conn:
         csv = conn.table(mart).df().to_csv(index=False)
-    return StreamingResponse(
-        io.StringIO(csv),
-        media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="{mart}.csv"'},
-    )
+    return csv_response(csv, f"{mart}.csv")
 
 
 @app.get("/api/models/threshold")
@@ -298,7 +330,6 @@ def threshold_explorer(experiment: str | None = None, threshold: float = Query(0
         raise HTTPException(422, "O threshold interativo usa apenas o modelo selecionado na validação.")
     val, _ = cohorts()
     from nexus.model import evaluations
-    from nexus.data import TARGET
 
     return evaluations(val[TARGET].to_numpy(), np.asarray(val.pd), threshold)
 

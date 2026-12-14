@@ -16,6 +16,8 @@ o evento futuro é único por cliente.
 | 2005-09 | 30000 | 1536699927 | 169907415 | 0.22727 |
 
 O limite médio foi NT$ 167,484.32 ante mediana de NT$ 140,000.
-A utilização média aproximada de setembro foi 42.38%. A diferença
+A utilização média aproximada de setembro foi 42.38%. Na validação, a frequência observada foi 11.36% entre
+1999 clientes sem atraso e 60.16% entre
+379 clientes com atraso em três a seis meses. A diferença
 entre média e mediana deve ser lida em conjunto com as distribuições e valores extremos.
 No grupo de treinamento, visite o notebook de EDA para ECDF, caixas, violinos e dispersão.

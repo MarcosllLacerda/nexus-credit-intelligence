@@ -113,3 +113,22 @@ def test_ingestion_repeatable_for_same_profile(tmp_path, monkeypatch):
     pd.testing.assert_frame_equal(pd.read_parquet(tmp_path / "silver/monthly.parquet"), expected)
     assert first["split_sha256"] == second["split_sha256"]
     assert first["rows"] == second["rows"] == len(expected) // 6
+
+
+def test_split_manifest_rejects_reassigned_clients(tmp_path):
+    from nexus.data import read_membership, split_digest
+
+    source = fixture()
+    membership = split(source).reset_index(drop=True)
+    manifest = {"split_sha256": split_digest(membership)}
+    (tmp_path / "silver").mkdir()
+    path = tmp_path / "silver/splits.parquet"
+    membership.to_parquet(path)
+    assert len(read_membership(tmp_path, source.set_index("id"), manifest)) == len(source)
+    legacy = {"split_sha256": split_digest(membership, lineterminator="\r\n")}
+    assert read_membership(tmp_path, source.set_index("id"), legacy).index.is_unique
+    indices = [membership.index[membership["split"].eq(scope)][0] for scope in ("train", "test")]
+    membership.loc[indices, "split"] = membership.loc[indices, "split"].to_list()[::-1]
+    membership.to_parquet(path)
+    with pytest.raises(ValueError, match="partição em disco"):
+        read_membership(tmp_path, source.set_index("id"), manifest)

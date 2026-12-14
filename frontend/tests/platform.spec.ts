@@ -69,9 +69,21 @@ test("visita os oito módulos e executa os fluxos principais", async ({
       await expect(
         page.getByText("Validação · faixa estimada", { exact: true }),
       ).toBeVisible();
+      const href = await page
+        .getByRole("link", { name: "Exportar recorte" })
+        .getAttribute("href");
+      const exported = await page.request.get(href!);
+      expect(exported.headers()["content-disposition"]).toContain("attachment");
+      expect((await exported.text()).trim().split("\n")).toHaveLength(2);
     } else if (id === "03-risk-intelligence") {
       await expect(
         page.getByRole("columnheader", { name: "p ajustado" }),
+      ).toBeVisible();
+      await page
+        .getByLabel("Comportamento", { exact: true })
+        .selectOption("delay");
+      await expect(
+        page.getByRole("cell", { name: "3 a 6 meses" }),
       ).toBeVisible();
     } else if (id === "04-credit-scoring") {
       await page.getByLabel("Cenário sintético").selectOption("pressure");
@@ -81,6 +93,9 @@ test("visita os oito módulos e executa os fluxos principais", async ({
       ).toBeVisible();
       await expect(
         page.getByRole("heading", { name: "Fatores da previsão" }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("img", { name: "Decomposição acumulada da previsão" }),
       ).toBeVisible();
     } else if (id === "05-model-laboratory") {
       await expect(
@@ -95,12 +110,34 @@ test("visita os oito módulos e executa os fluxos principais", async ({
       await page
         .getByRole("combobox", { name: "Visualização", exact: true })
         .selectOption("roc");
+      const scope = page.getByRole("combobox", {
+        name: "Conjunto",
+        exact: true,
+      });
+      await scope.selectOption("train");
+      await expect(
+        page.getByRole("heading", { name: "Diagnóstico de desbalanceamento" }),
+      ).toBeVisible();
+      await scope.selectOption("calibration");
+      await expect(
+        page.getByRole("heading", { name: "Confiabilidade fora dos folds" }),
+      ).toBeVisible();
+      await page
+        .getByRole("combobox", { name: "Calibrador" })
+        .selectOption("sigmoid");
+      await scope.selectOption("test");
     } else if (id === "06-explainability") {
       await expect(
         page.getByRole("heading", { name: "Auditoria de equidade" }),
       ).toBeVisible();
+      await expect(
+        page.getByRole("cell", { name: "pay_6", exact: true }),
+      ).toBeVisible();
       await page.getByLabel("Atributo demográfico").selectOption("age");
       await expect(page.getByRole("cell", { name: "30–39" })).toBeVisible();
+      await expect(
+        page.getByRole("columnheader", { name: "PD − evento [IC 95%]" }),
+      ).toBeVisible();
     } else if (id === "07-policy-simulator") {
       await page.getByRole("button", { name: "Simular política" }).click();
       await expect(
@@ -115,6 +152,9 @@ test("visita os oito módulos e executa os fluxos principais", async ({
       await page.getByRole("button", { name: "Executar cenário" }).click();
       await expect(
         page.getByText("Indisponível sem rótulos válidos"),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: "Composição do status de setembro" }),
       ).toBeVisible();
     }
     await capture(page, id);

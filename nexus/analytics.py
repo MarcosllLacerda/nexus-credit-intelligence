@@ -17,6 +17,7 @@ from nexus.model import (
     BANDS,
     MODEL_DIR,
     THRESHOLD,
+    bootstrap,
     curves,
     evaluations,
     load_inputs,
@@ -137,35 +138,87 @@ def inference(frame, X):
     }
 
 
-def fair_audit(frame, p):
+def wilson(successes, count):
+    ci = stats.binomtest(int(successes), int(count)).proportion_ci(0.95, method="wilson")
+    return [ci.low, ci.high]
+
+
+def risk_relationships(val_frame):
+    groups = {
+        "utilization": pd.cut(
+            val_frame.utilization,
+            [-np.inf, 0, 0.2, 0.5, 0.8, 1, np.inf],
+            right=False,
+            labels=["< 0%", "0 a < 20%", "20 a < 50%", "50 a < 80%", "80 a < 100%", "≥ 100%"],
+        ),
+        "delay": pd.cut(
+            val_frame.late,
+            [0, 1, 2, 3, 7],
+            right=False,
+            labels=["Nenhum", "1 mês", "2 meses", "3 a 6 meses"],
+        ),
+    }
+    result = {}
+    for name, keys in groups.items():
+        entries = []
+        if keys.isna().any():
+            keys = keys.cat.add_categories(["Indisponível"]).fillna("Indisponível")
+        for label, group in val_frame.groupby(keys, observed=False):
+            count = len(group)
+            events = group[TARGET].sum()
+            entries.append(
+                {
+                    "label": str(label),
+                    "clients": count,
+                    "observed": float(events / count) if count else None,
+                    "pd": float(group.pd.mean()) if count else None,
+                    "ci": wilson(events, count) if count else None,
+                    "bands": {band: int((group.risk == band).sum()) for band in BANDS},
+                }
+            )
+        result[name] = entries
+    return result
+
+
+def fair_audit(frame, p, threshold=THRESHOLD):
     audited = frame[[*DEMO, TARGET]].assign(pd=p)
     audited["age"] = pd.cut(
         audited.age, [0, 29, 39, 49, 59, 150], labels=["≤29", "30–39", "40–49", "50–59", "60+"]
     )
     result = []
     gaps = []
+    rng = np.random.default_rng(SEED)
     for field in DEMO:
         cells = []
         for group, rows in audited.groupby(field, observed=True):
             n, y, p_group = len(rows), rows[TARGET].to_numpy(), rows.pd.to_numpy()
             positives = y == 1
             negatives = ~positives
-            flags = p_group >= THRESHOLD
+            flags = p_group >= threshold
+            disclosure = n >= 10
             sufficient = n >= 50 and min(positives.sum(), negatives.sum()) >= 10
             share = float((~flags).mean())
-            ci = stats.binomtest(int((~flags).sum()), n).proportion_ci(confidence_level=0.95, method="wilson")
+            residual = p_group - y
+            calibration_ci = None
+            if sufficient:
+                means = [rng.choice(residual, n).mean() for _ in range(300)]
+                calibration_ci = np.quantile(means, [0.025, 0.975]).tolist()
             item = {
                 "attribute": field,
                 "group": str(group),
                 "n": n,
-                "prevalence": float(y.mean()),
-                "selection": share,
-                "selection_ci": [ci.low, ci.high],
-                "mean_pd": float(p_group.mean()),
-                "brier": float(np.mean((p_group - y) ** 2)),
+                "prevalence": float(y.mean()) if disclosure else None,
+                "selection": share if disclosure else None,
+                "selection_ci": wilson((~flags).sum(), n) if disclosure else None,
+                "mean_pd": float(p_group.mean()) if disclosure else None,
+                "calibration_gap": float(residual.mean()) if sufficient else None,
+                "calibration_ci": calibration_ci,
+                "brier": float(np.mean(residual**2)) if disclosure else None,
                 "auc": roc_auc_score(y, p_group) if sufficient else None,
                 "tpr": float(flags[positives].mean()) if sufficient else None,
+                "tpr_ci": wilson((flags & positives).sum(), positives.sum()) if sufficient else None,
                 "fpr": float(flags[negatives].mean()) if sufficient else None,
+                "fpr_ci": wilson((flags & negatives).sum(), negatives.sum()) if sufficient else None,
                 "fnr": float((~flags[positives]).mean()) if sufficient else None,
                 "sufficient": bool(sufficient),
             }
@@ -182,7 +235,14 @@ def fair_audit(frame, p):
                 }
             )
         result.extend(cells)
-    return {"threshold": THRESHOLD, "scope": "Teste final congelado", "groups": result, "gaps": gaps}
+    return {
+        "threshold": threshold,
+        "scope": "Teste final congelado",
+        "groups": result,
+        "gaps": gaps,
+        "calibration_resamples": 300,
+        "seed": SEED,
+    }
 
 
 def explain(credit, frame):
@@ -458,7 +518,10 @@ def materialize():
         )
     statistics = inference(frame.loc[train], X.loc[train])
     explanation = explain_global(credit, X, frame, split)
-    fairness = fair_audit(frame.loc[test], p_test)
+    fairness = fair_audit(frame.loc[test], p_test, manifest["threshold"])
+    relationships = risk_relationships(val_frame)
+    y_val = frame.loc[val, TARGET].to_numpy()
+    validation_intervals = bootstrap(y_val, p_val, evaluation["resamples"])
     drift = monitoring(credit, frame.loc[train], frame.loc[val], "observed", 0)
     simulator = policy(frame.loc[val], p_val, 0.25, 0.45, "limit", 0.5, 50_000, 1_000_000, 500, 5000)
     heatmap = []
@@ -534,10 +597,12 @@ def materialize():
         "statistics": statistics,
         "explanation": explanation,
         "fairness": fairness,
+        "risk_relationships": relationships,
         "monitoring": drift,
         "policy": simulator,
-        "validation_metrics": evaluations(frame.loc[val, TARGET].to_numpy(), p_val),
-        "validation_curves": curves(frame.loc[val, TARGET].to_numpy(), p_val),
+        "validation_metrics": evaluations(y_val, p_val, manifest["threshold"]),
+        "validation_curves": curves(y_val, p_val),
+        "validation_intervals": validation_intervals,
     }.items():
         write_json(ARTIFACTS / f"{name}.json", value)
     return summary

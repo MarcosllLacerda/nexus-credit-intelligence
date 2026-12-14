@@ -48,3 +48,13 @@ def test_drift_missing_bin_and_bh_order():
     drift = drift_metric("x", a, b)
     assert drift["psi"] > 0 and drift["missing_candidate"] == pytest.approx(0.3)
     np.testing.assert_allclose(bh([0.04, 0.001, 0.03]), [0.04, 0.003, 0.04])
+
+
+def test_resampling_stays_in_training_rows_and_retains_minority_observations():
+    from nexus.research import balance_indices
+
+    target = np.array([0, 0, 1, 0, 1, 0, 0, 0])
+    down = balance_indices(target, "undersample", np.random.default_rng(42))
+    up = balance_indices(target, "oversample", np.random.default_rng(42))
+    assert len(set(down)) == len(down) and np.bincount(target[down]).tolist() == [2, 2]
+    assert set(up) == set(range(len(target))) and np.bincount(target[up]).tolist() == [6, 6]

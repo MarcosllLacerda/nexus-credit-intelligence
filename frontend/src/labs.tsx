@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { DevelopmentDiagnostics } from "./development";
 import {
   Activity,
   ChartNoAxesCombined,
@@ -10,11 +11,14 @@ import {
   Users,
 } from "lucide-react";
 import {
+  Bar,
+  BarChart,
   CartesianGrid,
   Cell,
   ResponsiveContainer,
   Scatter,
   ScatterChart,
+  ReferenceLine,
   Tooltip,
   XAxis,
   YAxis,
@@ -23,6 +27,7 @@ import {
   post,
   type Explanation,
   type Fairness,
+  type FinancialDictionary,
   type GlobalExplanation,
   type Measures,
   type Meta,
@@ -36,6 +41,7 @@ import {
   axis,
   Bars,
   blue,
+  calibratorLabel,
   compact,
   Direction,
   feature,
@@ -43,6 +49,7 @@ import {
   Legend,
   Lines,
   money,
+  monthName,
   n,
   Note,
   Panel,
@@ -82,9 +89,49 @@ const profiles: Record<string, CreditProfile> = {
   },
 };
 function Contributions({ value }: { value: Explanation }) {
-  const values = value.contributions
-    .slice(0, 9)
-    .map((r) => ({ ...r, name: feature(r.feature) }));
+  const displayed = value.contributions.slice(0, 8).map((row) => ({
+    name: feature(row.feature),
+    delta: row.value,
+  }));
+  if (value.contributions.length > 8) {
+    displayed.push({
+      name: "Demais atributos",
+      delta: value.contributions
+        .slice(8)
+        .reduce((sum, row) => sum + row.value, 0),
+    });
+  }
+  let running = value.base;
+  const changes = displayed.map((row) => {
+    const start = running;
+    running += row.delta;
+    return {
+      ...row,
+      start,
+      end: running,
+      range: [start, running],
+      anchor: false,
+    };
+  });
+  const bars = [
+    {
+      name: "Valor-base",
+      start: 0,
+      end: value.base,
+      range: [0, value.base],
+      delta: value.base,
+      anchor: true,
+    },
+    ...changes,
+    {
+      name: "Saída original",
+      start: 0,
+      end: value.total,
+      range: [0, value.total],
+      delta: value.total,
+      anchor: true,
+    },
+  ];
   return (
     <>
       <div className="mini-list compact-list">
@@ -97,16 +144,55 @@ function Contributions({ value }: { value: Explanation }) {
           <strong>{n(value.total, 4)}</strong>
         </div>
       </div>
-      <Bars
-        data={values}
-        category="name"
-        series={[{ key: "value", name: "Contribuição", color: blue }]}
-        format={(v) => n(v, 3)}
-        horizontal
-      />
+      <div
+        className="chart waterfall"
+        role="img"
+        aria-label="Decomposição acumulada da previsão"
+      >
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart
+            data={bars}
+            layout="vertical"
+            margin={{ top: 8, right: 18, bottom: 8 }}
+          >
+            <CartesianGrid stroke="#282e39" horizontal={false} />
+            <XAxis type="number" tick={axis} tickFormatter={(v) => n(v, 2)} />
+            <YAxis type="category" dataKey="name" tick={axis} width={142} />
+            <ReferenceLine x={0} stroke="#7888a1" strokeDasharray="4 3" />
+            <Tooltip
+              contentStyle={tooltip}
+              formatter={(_range, _name, item) => [
+                n(item.payload.delta, 4),
+                item.payload.anchor ? "Valor" : "Contribuição",
+              ]}
+            />
+            <Bar dataKey="range" isAnimationActive={false} maxBarSize={20}>
+              {bars.map((bar, index) => (
+                <Cell
+                  key={index}
+                  fill={
+                    bar.anchor ? "#8391a8" : bar.delta >= 0 ? blue : "#ed8895"
+                  }
+                />
+              ))}
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+      <details className="advanced-options">
+        <summary>Valores da decomposição</summary>
+        <Table
+          heads={["Etapa", "Contribuição", "Acumulado"]}
+          rows={bars.map((row) => [
+            row.name,
+            row.anchor ? "—" : n(row.delta, 4),
+            n(row.end, 4),
+          ])}
+        />
+      </details>
       <Note>
-        Contribuições em {value.scale} para o modelo anterior à calibração. O
-        gráfico mostra os nove maiores efeitos em valor absoluto.
+        O modelo anterior à calibração é explicado em {value.scale}. Cada barra
+        agrega sua contribuição ao valor anterior.
       </Note>
     </>
   );
@@ -256,7 +342,7 @@ export function Scoring() {
                 </div>
                 <div>
                   <span>Calibrador</span>
-                  <strong>{state.result.calibrator}</strong>
+                  <strong>{calibratorLabel(state.result.calibrator)}</strong>
                 </div>
               </div>
               {dirty && (
@@ -315,7 +401,9 @@ const metrics = [
 export function ModelLab({ meta }: { meta: Meta }) {
   const ml = useApi<Models>("models");
   const [selection, setSelection] = useState(meta.model.id);
-  const [scope, setScope] = useState("test");
+  const [scope, setScope] = useState<
+    "train" | "validation" | "calibration" | "test"
+  >("test");
   const [group, setGroup] = useState("all");
   const [chart, setChart] = useState("roc");
   const [threshold, setThreshold] = useState(meta.model.threshold);
@@ -343,64 +431,93 @@ export function ModelLab({ meta }: { meta: Meta }) {
     distribution: "Distribuição de probabilidades",
   };
   const c = active.curves;
+  const diagnosticScope =
+    scope === "train" || scope === "calibration" ? scope : null;
   const ci = isTest
     ? data.evaluation.intervals
     : champion
-      ? data.validation.intervals
+      ? data.champion_validation.intervals
       : {};
   const confusion = (
     !isTest && champion && thresholdData.data
       ? thresholdData.data
       : active.metrics
   ).confusion;
+  const explorer = (
+    <Panel
+      title="Explorador de avaliação"
+      subtitle={
+        isTest
+          ? `Teste final congelado · ${n(data.evaluation.rows)} clientes`
+          : scope === "train"
+            ? "Treinamento · validação cruzada estratificada"
+            : scope === "calibration"
+              ? "Calibração · probabilidades fora dos folds"
+              : "Validação · comparação de candidatos"
+      }
+    >
+      <div className="filters">
+        <label>
+          Experimento
+          <select
+            value={selection}
+            onChange={(e) => {
+              setSelection(e.target.value);
+              if (e.target.value !== meta.model.id && scope !== "train")
+                setScope("validation");
+            }}
+          >
+            {data.experiments.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name} · {r.group}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Conjunto
+          <select
+            value={scope}
+            onChange={(e) => setScope(e.target.value as typeof scope)}
+          >
+            <option value="train">Treinamento · CV</option>
+            <option value="validation">Validação</option>
+            <option value="calibration" disabled={!champion}>
+              Calibração · OOF
+            </option>
+            <option value="test" disabled={!champion}>
+              Teste final
+            </option>
+          </select>
+        </label>
+        <label>
+          Visualização
+          <select value={chart} onChange={(e) => setChart(e.target.value)}>
+            {Object.entries(labels).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+    </Panel>
+  );
+  if (diagnosticScope) {
+    return (
+      <>
+        {explorer}
+        <DevelopmentDiagnostics
+          scope={diagnosticScope}
+          experiment={selected}
+          calibrator={meta.model.calibrator}
+        />
+      </>
+    );
+  }
   return (
     <>
-      <Panel
-        title="Explorador de avaliação"
-        subtitle={
-          isTest
-            ? `Teste final congelado · ${n(data.evaluation.rows)} clientes`
-            : "Validação · comparação de candidatos"
-        }
-      >
-        <div className="filters">
-          <label>
-            Experimento
-            <select
-              value={selection}
-              onChange={(e) => {
-                setSelection(e.target.value);
-                if (e.target.value !== meta.model.id) setScope("validation");
-              }}
-            >
-              {data.experiments.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name} · {r.group}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Conjunto
-            <select value={scope} onChange={(e) => setScope(e.target.value)}>
-              <option value="validation">Validação</option>
-              <option value="test" disabled={!champion}>
-                Teste final
-              </option>
-            </select>
-          </label>
-          <label>
-            Visualização
-            <select value={chart} onChange={(e) => setChart(e.target.value)}>
-              {Object.entries(labels).map(([key, label]) => (
-                <option key={key} value={key}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-      </Panel>
+      {explorer}
       <div className="metrics three">
         <KPI
           label="ROC-AUC"
@@ -580,7 +697,9 @@ export function ModelLab({ meta }: { meta: Meta }) {
               heads={["Método", "Brier", "Log loss"]}
               rows={meta.model.calibration_comparison.map((row) => [
                 row.method === meta.model.calibrator ? (
-                  <strong key={row.method}>{row.method}</strong>
+                  <strong key={row.method}>
+                    {calibratorLabel(row.method)}
+                  </strong>
                 ) : (
                   row.method
                 ),
@@ -617,6 +736,7 @@ export function ModelLab({ meta }: { meta: Meta }) {
 export function Explainability() {
   const global = useApi<GlobalExplanation>("explainability");
   const fair = useApi<Fairness>("fairness");
+  const dictionary = useApi<FinancialDictionary>("dictionary");
   const [attr, setAttr] = useState("sex");
   const [swarm, setSwarm] = useState("");
   const [caseId, setCaseId] = useState("pressure");
@@ -780,6 +900,35 @@ export function Explainability() {
         )}
       </Panel>
       <Panel
+        title="Dicionário de atributos financeiros"
+        subtitle="Campos originais usados pela engenharia de atributos"
+      >
+        {dictionary.data ? (
+          <>
+            <Table
+              heads={[
+                "Mês",
+                "Fatura (" + dictionary.data.currency + ")",
+                "Pagamento (" + dictionary.data.currency + ")",
+                "Status",
+              ]}
+              rows={dictionary.data.monthly_fields.map((row) => [
+                monthName(row.month) + " 2005",
+                row.statement,
+                row.payment,
+                row.status,
+              ])}
+            />
+            <Note>
+              {dictionary.data.statement} {dictionary.data.payment}{" "}
+              {dictionary.data.status}
+            </Note>
+          </>
+        ) : (
+          <Status error={dictionary.error} retry={dictionary.retry} />
+        )}
+      </Panel>
+      <Panel
         title="Auditoria de equidade"
         subtitle="Teste final · corte congelado · métricas agregadas"
         actions={
@@ -804,8 +953,11 @@ export function Explainability() {
               "Evento",
               "Seleção",
               "IC seleção",
+              "PD média",
+              "PD − evento [IC 95%]",
               "TPR",
               "FPR",
+              "FNR",
               "Brier",
               "AUC",
             ]}
@@ -816,9 +968,24 @@ export function Explainability() {
                 n(r.n),
                 pct(r.prevalence),
                 pct(r.selection),
-                r.selection_ci.map((v) => pct(v)).join("–"),
-                pct(r.tpr),
-                pct(r.fpr),
+                r.selection_ci?.map((v) => pct(v)).join("–") ?? "—",
+                pct(r.mean_pd),
+                r.calibration_ci
+                  ? `${n((r.calibration_gap ?? 0) * 100, 2)} p.p. [${r.calibration_ci.map((v) => n(v * 100, 2)).join(" a ")}]`
+                  : "—",
+                <span
+                  key={r.group}
+                  title={r.tpr_ci?.map((v) => pct(v)).join(" a ")}
+                >
+                  {pct(r.tpr)}
+                </span>,
+                <span
+                  key={r.group}
+                  title={r.fpr_ci?.map((v) => pct(v)).join(" a ")}
+                >
+                  {pct(r.fpr)}
+                </span>,
+                pct(r.fnr),
                 n(r.brier, 4),
                 n(r.auc, 4),
               ])}
@@ -828,7 +995,8 @@ export function Explainability() {
         )}
         <Note>
           Grupos com menos de 50 clientes ou menos de 10 casos de uma classe têm
-          taxas de erro e AUC omitidas. Códigos ambíguos permanecem numéricos.
+          taxas de erro, diagnóstico de calibração e AUC omitidos. IC do viés de
+          calibração por bootstrap de clientes.
         </Note>
       </Panel>
     </>
@@ -1268,6 +1436,28 @@ export function Monitoring() {
               />
             </Panel>
           </div>
+          <Panel
+            title="Composição do status de setembro"
+            subtitle="Frequência dos códigos de origem · treino e coorte comparada"
+          >
+            <Bars
+              data={result.categories}
+              category="code"
+              series={[
+                { key: "reference", name: "Treino", color: blue },
+                { key: "candidate", name: "Coorte comparada", color: teal },
+              ]}
+              format={pct}
+            />
+            <div className="panel-foot">
+              <Legend
+                items={[
+                  [blue, "Treino"],
+                  [teal, "Coorte comparada"],
+                ]}
+              />
+            </div>
+          </Panel>
         </>
       ) : (
         <Status error={monitor.error} retry={monitor.retry} />

@@ -75,3 +75,70 @@ def test_registry_frozen_test_and_experiment_splits(built):
     assert models["evaluation"]["model_sha256"] == manifest["model_sha256"]
     assert models["evaluation"]["rows"] == metadata["data"]["splits"]["test"]["rows"]
     assert all(not r["eligible"] for r in models["experiments"] if r["group"] == "A")
+
+
+@pytest.mark.integration
+def test_development_diagnostics_and_grouped_outcomes(built):
+    from nexus.model import load_inputs
+
+    frame, features, _ = load_inputs(("train",))
+    metadata = built.get("/api/metadata").json()
+    splits = metadata["data"]["splits"]
+    expected = splits["train"]["rows"]
+    assert len(frame) == len(features) == expected
+    response = built.get("/api/development-audit")
+    assert response.status_code == 200
+    audit = response.json()
+    assert audit["train_rows"] == expected
+    assert audit["calibration_rows"] == splits["calibration"]["rows"]
+    assert {row["method"] for row in audit["imbalance"]} == {
+        "original",
+        "weighted",
+        "undersample",
+        "oversample",
+    }
+    for row in audit["calibration"]:
+        assert sum(point["count"] for point in row["curve"]) == audit["calibration_rows"]
+    risk = built.get("/api/risk").json()["relationships"]
+    for cohorts in risk.values():
+        assert sum(row["clients"] for row in cohorts) == splits["validation"]["rows"]
+        assert all(sum(row["bands"].values()) == row["clients"] for row in cohorts)
+    for group in built.get("/api/fairness").json()["groups"]:
+        if group["sufficient"]:
+            assert group["calibration_gap"] == pytest.approx(group["mean_pd"] - group["prevalence"])
+            assert len(group["calibration_ci"]) == len(group["tpr_ci"]) == 2
+        else:
+            assert group["calibration_gap"] is None and group["tpr_ci"] is None
+        if group["n"] < 10:
+            assert group["selection"] is None and group["brier"] is None and group["prevalence"] is None
+
+
+@pytest.mark.integration
+def test_portfolio_download_uses_filters_before_pagination(built):
+    import csv
+    import io
+
+    filtered = built.get("/api/portfolio?month=2005-09&band=Baixo")
+    download = built.get("/api/portfolio?month=2005-09&band=Baixo&download=true&page=9")
+    assert download.status_code == 200
+    assert "attachment" in download.headers["content-disposition"]
+    rows = list(csv.DictReader(io.StringIO(download.text)))
+    assert len(rows) == filtered.json()["total"]
+    assert all(row["month"] == "2005-09" for row in rows)
+    assert rows and int(rows[0]["clients"]) == filtered.json()["items"][0]["clients"]
+
+
+@pytest.mark.integration
+def test_evaluation_reuses_existing_frozen_result(built, monkeypatch):
+    from nexus.model import MODEL_DIR, CreditModel, evaluate
+    from nexus.data import hash_file
+
+    def unexpected_prediction(*_args):
+        pytest.fail("A avaliação congelada tentou prever outra vez.")
+
+    path = MODEL_DIR / "evaluation.json"
+    original = hash_file(path)
+    monkeypatch.setattr(CreditModel, "predict", unexpected_prediction)
+    outcome = evaluate()
+    assert outcome["rows"] == built.get("/api/metadata").json()["data"]["splits"]["test"]["rows"]
+    assert hash_file(path) == original

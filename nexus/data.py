@@ -28,6 +28,7 @@ DEMO = ["sex", "education", "marriage", "age"]
 FIN = ["limit_bal", *STATUS, *BILL, *PAY]
 MONTHS = pd.period_range("2005-04", "2005-09", freq="M").astype(str).tolist()
 SCHEMA = {"id", TARGET, *DEMO, *FIN}
+PARTITIONS = {"train", "validation", "calibration", "test"}
 
 
 def write_json(path, value):
@@ -41,6 +42,30 @@ def write_json(path, value):
 def hash_file(path):
     with open(path, "rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def split_digest(membership, lineterminator="\n"):
+    payload = membership[["id", "split"]].sort_values("id").to_csv(index=False, lineterminator=lineterminator)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def read_membership(root, frame, manifest):
+    membership = pd.read_parquet(root / "silver/splits.parquet")
+    if (
+        set(membership) != {"id", "split"}
+        or not membership.id.is_unique
+        or not pd.api.types.is_integer_dtype(membership.id)
+        or set(membership.id) != set(frame.index)
+        or set(membership["split"]) != PARTITIONS
+    ):
+        raise ValueError("A partição em disco diverge dos clientes ingeridos ou tem um esquema inválido.")
+    digests = {split_digest(membership)}
+    if not manifest.get("clients_sha256"):
+        # Earlier manifests used the operating system's CSV line endings.
+        digests.add(split_digest(membership, lineterminator="\r\n"))
+    if manifest["split_sha256"] not in digests:
+        raise ValueError("A partição em disco diverge do manifesto de ingestão.")
+    return membership.set_index("id")
 
 
 def acquire(path):
@@ -268,7 +293,8 @@ def ingest(profile, path=None):
         "currency": "TWD",
         "seed": SEED,
         "ingested_at": datetime.now(timezone.utc).isoformat(),
-        "split_sha256": hashlib.sha256(split_frame.to_csv(index=False).encode()).hexdigest(),
+        "split_sha256": split_digest(split_frame),
+        "clients_sha256": hash_file(silver / "clients.parquet"),
         "splits": {
             name: {"rows": len(group), "prevalence": float(group[TARGET].mean())}
             for name, group in frame.merge(split_frame).groupby("split")

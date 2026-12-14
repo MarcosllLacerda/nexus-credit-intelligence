@@ -109,7 +109,11 @@ data = pd.DataFrame([{'modelo':r['name'],'grupo':r['group'],'auc':r['validation'
                      for r in runs if r['group'] in ['A','B','C','D']])
 display(data.pivot(index='modelo',columns='grupo',values='auc'))
 display(data.pivot(index='modelo',columns='grupo',values='brier'))
-display(load_json(MODEL_DIR / 'manifest.json')['selection_rule'])""",
+display(load_json(MODEL_DIR / 'manifest.json')['selection_rule'])
+audit = load_json(ARTIFACTS / 'development_audit.json')
+display(pd.DataFrame(audit['imbalance']).drop(columns='thresholds'))
+display(pd.DataFrame(audit['permutation']['features']).head(10))
+display(pd.DataFrame(audit['redundancy']['vif']))""",
     ),
     (
         "evaluation_calibration",
@@ -119,7 +123,8 @@ display(load_json(MODEL_DIR / 'manifest.json')['selection_rule'])""",
         """import matplotlib.pyplot as plt
 model = load_json(MODEL_DIR / 'manifest.json')
 test = load_json(MODEL_DIR / 'evaluation.json')
-display(pd.DataFrame(model['calibration_comparison']))
+audit = load_json(ARTIFACTS / 'development_audit.json')
+display(pd.DataFrame([{'method':r['method'], **r['metrics']} for r in audit['calibration']]))
 display(pd.DataFrame(test['intervals'],index=['p2.5','p97.5']))
 fig, axes = plt.subplots(1,3,figsize=(12,3),layout='constrained')
 for ax,name in zip(axes,['roc','pr','calibration']):

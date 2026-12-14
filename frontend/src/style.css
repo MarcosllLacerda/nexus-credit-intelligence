@@ -1085,3 +1085,10 @@ main > .note {
     visibility: hidden;
   }
 }
+
+.chart.waterfall {
+  height: 310px;
+}
+.chart.waterfall + .advanced-options {
+  margin: 0 14px 12px;
+}

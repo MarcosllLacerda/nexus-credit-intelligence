@@ -96,6 +96,7 @@ export type Experiment = {
   eligible: boolean;
   cv_auc: number;
   cv_auc_sd: number;
+  cv_ap: number;
   feature_count: number;
   validation: Measures;
   curves: Curves;
@@ -114,7 +115,11 @@ export type Models = {
     resamples: number;
   };
   validation: { intervals: Record<string, number[]>; resamples: number };
-  champion_validation: { curves: Curves; metrics: Measures };
+  champion_validation: {
+    curves: Curves;
+    metrics: Measures;
+    intervals: Record<string, number[]>;
+  };
 };
 export type Inference = {
   feature: string;
@@ -126,7 +131,16 @@ export type Inference = {
   median_delta: number;
   ci: number[];
 };
+export type RiskRelationship = {
+  label: string;
+  clients: number;
+  observed: Metric;
+  pd: Metric;
+  ci: number[] | null;
+  bands: Record<string, number>;
+};
 export type Risk = {
+  relationships: Record<"utilization" | "delay", RiskRelationship[]> | null;
   statistics: {
     tests: Inference[];
     correlation: { x: string; y: string; value: number }[];
@@ -168,11 +182,15 @@ export type Fairness = {
     attribute: string;
     group: string;
     n: number;
-    prevalence: number;
-    selection: number;
-    selection_ci: number[];
-    brier: number;
-    mean_pd: number;
+    prevalence: Metric;
+    selection: Metric;
+    selection_ci: number[] | null;
+    brier: Metric;
+    mean_pd: Metric;
+    calibration_gap: Metric;
+    calibration_ci: number[] | null;
+    tpr_ci: number[] | null;
+    fpr_ci: number[] | null;
     tpr: Metric;
     fpr: Metric;
     fnr: Metric;
@@ -183,6 +201,52 @@ export type Fairness = {
     attribute: string;
     selection_gap: number;
     equal_opportunity_gap: number;
+  }[];
+};
+export type FinancialDictionary = {
+  currency: string;
+  statement: string;
+  payment: string;
+  status: string;
+  monthly_fields: {
+    month: string;
+    statement: string;
+    payment: string;
+    status: string;
+  }[];
+};
+type DiagnosticMetrics = Pick<
+  Measures,
+  "roc_auc" | "ap" | "precision" | "recall" | "brier" | "log_loss"
+> & {
+  ece: number;
+  mean_pd: number;
+};
+export type DevelopmentAudit = {
+  seed: number;
+  folds: number;
+  train_rows: number;
+  calibration_rows: number;
+  threshold: number;
+  prevalence: number;
+  imbalance: (DiagnosticMetrics & { method: string; auc_sd: number })[];
+  permutation: {
+    top_10_jaccard: number;
+    features: {
+      feature: string;
+      mean: number;
+      sd: number;
+      top_10_folds: number;
+    }[];
+  };
+  redundancy: {
+    strong_pairs: { left: string; right: string; spearman: number }[];
+    vif: { feature: string; vif: Metric }[];
+  };
+  calibration: {
+    method: string;
+    metrics: DiagnosticMetrics;
+    curve: (Point & { count: number })[];
   }[];
 };
 export type PolicyResult = {
@@ -222,6 +286,7 @@ export type Monitor = {
   labeled: boolean;
   rows: number;
   distributions: Drift[];
+  categories: { code: string; reference: number; candidate: number }[];
   performance: Measures | null;
 };
 export type Quality = {

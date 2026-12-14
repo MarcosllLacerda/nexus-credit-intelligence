@@ -320,6 +320,10 @@ export function Portfolio({ data }: { data: Summary }) {
   });
   if (month) query.set("month", month);
   if (band) query.set("band", band);
+  const download = new URLSearchParams(query);
+  download.delete("page");
+  download.delete("size");
+  download.set("download", "true");
   const filtered = useApi<{ items: Monthly[]; total: number; scope: string }>(
     "portfolio?" + query,
   );
@@ -385,8 +389,8 @@ export function Portfolio({ data }: { data: Summary }) {
           filtered.data?.scope ?? "Agregações sem identificação individual"
         }
         actions={
-          <a className="button" href="/api/export/mart_monthly_behavior">
-            <Download size={15} /> CSV completo
+          <a className="button" href={"/api/portfolio?" + download}>
+            <Download size={15} /> Exportar recorte
           </a>
         }
       >
@@ -473,6 +477,11 @@ export function Portfolio({ data }: { data: Summary }) {
 }
 export function RiskIntelligence({ data }: { data: Summary }) {
   const risk = useApi<Risk>("risk");
+  const [relationship, setRelationship] = useState<"utilization" | "delay">(
+    "utilization",
+  );
+  const cohorts = risk.data?.relationships?.[relationship];
+  const bands = data.segments.map((row) => row.band);
   return (
     <>
       <div className="equal-grid">
@@ -519,6 +528,54 @@ export function RiskIntelligence({ data }: { data: Summary }) {
           ])}
         />
       </Panel>
+      {cohorts && (
+        <Panel
+          title="Comportamento e risco na validação"
+          subtitle="Clientes por faixa de PD e frequência observada"
+          actions={
+            <select
+              aria-label="Comportamento"
+              value={relationship}
+              onChange={(e) =>
+                setRelationship(e.target.value as typeof relationship)
+              }
+            >
+              <option value="utilization">
+                Utilização aproximada em setembro
+              </option>
+              <option value="delay">Meses com atraso</option>
+            </select>
+          }
+        >
+          {
+            <Table
+              heads={[
+                "Grupo",
+                "Clientes",
+                "PD média",
+                "Evento observado [IC 95%]",
+                ...bands,
+              ]}
+              rows={cohorts.map((row) => [
+                row.label,
+                n(row.clients),
+                pct(row.pd),
+                row.ci
+                  ? pct(row.observed) +
+                    " [" +
+                    row.ci.map((v) => pct(v)).join(" a ") +
+                    "]"
+                  : "—",
+                ...bands.map((band) => n(row.bands[band])),
+              ])}
+            />
+          }
+          <Note>
+            O denominador de cada linha é a contagem de clientes no grupo. Os
+            intervalos de Wilson descrevem a taxa observada.
+          </Note>
+        </Panel>
+      )}
       <Panel
         title="Associações com o evento"
         subtitle="Mann–Whitney por cliente · ajuste Benjamini–Hochberg"

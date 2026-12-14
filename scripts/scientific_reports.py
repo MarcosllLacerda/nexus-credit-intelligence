@@ -47,6 +47,10 @@ def main():
     evaluation = load_json(MODEL_DIR / "evaluation.json")
     comparison = load_json(MODEL_DIR / "experiments.json")
     uncertainty = load_json(MODEL_DIR / "validation.json")
+    audit = load_json(ARTIFACTS / "development_audit.json")
+    if audit["model_sha256"] != manifest["model_sha256"]:
+        raise ValueError("Diagnósticos incompatíveis com o modelo do relatório.")
+    low_delay, *_, recurring_delay = load_json(ARTIFACTS / "risk_relationships.json")["delay"]
     winners = {
         group: max((r for r in comparison if r["group"] == group), key=lambda r: r["validation"]["roc_auc"])
         for group in "ABCD"
@@ -115,7 +119,9 @@ o evento futuro é único por cliente.
 {table(["Competência", "Clientes", "Faturas TWD", "Pagamentos TWD", "Taxa de atraso"], monthly)}
 
 O limite médio foi NT$ {summary["average_limit"]:,.2f} ante mediana de NT$ {summary["median_limit"]:,.0f}.
-A utilização média aproximada de setembro foi {summary["mean_utilization"]:.2%}. A diferença
+A utilização média aproximada de setembro foi {summary["mean_utilization"]:.2%}. Na validação, a frequência observada foi {low_delay["observed"]:.2%} entre
+{low_delay["clients"]} clientes sem atraso e {recurring_delay["observed"]:.2%} entre
+{recurring_delay["clients"]} clientes com atraso em três a seis meses. A diferença
 entre média e mediana deve ser lida em conjunto com as distribuições e valores extremos.
 No grupo de treinamento, visite o notebook de EDA para ECDF, caixas, violinos e dispersão.
 """,
@@ -208,6 +214,36 @@ nomenclatura estão no [dicionário](../FEATURE_DICTIONARY.md).
                 [[g, r["feature_count"], r["validation"]["roc_auc"]] for g, r in winners.items()],
             )
         }
+
+## Redundância e estabilidade
+
+Entre {audit["train_rows"]} clientes de treino, foram encontrados
+{len(audit["redundancy"]["strong_pairs"])} pares numéricos com |Spearman| ≥ 0,95.
+Códigos de atraso de origem são categóricos e ficam fora desse cálculo. VIF de
+{audit["redundancy"]["vif_rows"]} casos completos no subconjunto numérico abaixo.
+VIF é 1/(1−R²) da regressão de um atributo nos demais, com intercepto implícito pela
+centralização. Um valor indefinido registra redundância linear perfeita nessa amostra.
+A fração de atraso equivale à contagem dividida por seis.
+
+{table(["Atributo", "VIF"], [[r["feature"], r["vif"]] for r in audit["redundancy"]["vif"]])}
+
+A receita do modelo selecionado foi clonada em {audit["folds"]} folds de treino.
+Para permutação, até 600 clientes por classe em cada fold de avaliação e duas permutações
+por atributo. Similaridade média de Jaccard entre os dez primeiros de cada par de folds
+**{audit["permutation"]["top_10_jaccard"]:.3f}**. Importância depende da receita e da
+amostra, e atributos correlacionados podem substituir informação entre si.
+
+{
+            table(
+                ["Atributo", "Queda média de AUC", "DP", "Folds no top 10"],
+                [
+                    [r["feature"], r["mean"], r["sd"], r["top_10_folds"]]
+                    for r in audit["permutation"]["features"][:10]
+                ],
+            )
+        }
+
+Diagnóstico descritivo, sem mudança no conjunto de atributos do modelo congelado.
 """,
     )
     report(
@@ -272,7 +308,58 @@ em atraso). A comparação pareada com a reduzida é calculada em validação, 9
 
 A busca manual compara penalização logística, pesos de classe, duas estruturas LightGBM
 e XGBoost ponderado no perfil Full. Não foi feita reamostragem sintética de perfis financeiros.
-Logística C não ponderada e ponderada permitem avaliar o custo do balanceamento no Brier.
+
+
+## Desbalanceamento em treino
+
+Comparação adicional com a mesma regressão logística C e os mesmos {audit["folds"]} folds.
+Pesos, subamostragem da classe majoritária sem reposição e sobreamostragem da minoritária
+com reposição até equilibrar a amostra são aplicados somente no treino de cada fold.
+As métricas são calculadas com predições fora dos folds na prevalência natural
+({audit["prevalence"]:.2%}). Precisão e recall usam o corte didático {audit["threshold"]:.0%}.
+As estratégias são experimentos diagnósticos separados dos candidatos elegíveis.
+
+{
+            table(
+                ["Estratégia", "ROC-AUC", "DP AUC", "AP", "Precisão", "Recall", "Brier", "ECE", "PD média"],
+                [
+                    [
+                        r[k]
+                        for k in (
+                            "method",
+                            "roc_auc",
+                            "auc_sd",
+                            "ap",
+                            "precision",
+                            "recall",
+                            "brier",
+                            "ece",
+                            "mean_pd",
+                        )
+                    ]
+                    for r in audit["imbalance"]
+                ],
+            )
+        }
+
+{
+            table(
+                ["Estratégia", "Corte", "Precisão", "Recall", "FP", "FN"],
+                [
+                    [
+                        r["method"],
+                        row["threshold"],
+                        row["precision"],
+                        row["recall"],
+                        row["confusion"]["fp"],
+                        row["confusion"]["fn"],
+                    ]
+                    for r in audit["imbalance"]
+                    for row in r["thresholds"]
+                ],
+            )
+        }
+
 """,
     )
     report(
@@ -323,8 +410,11 @@ Bins vazios são omitidos. O ECE depende da amostra e do binning.
 
 {
             table(
-                ["Método", "Brier fora dos folds", "Log loss fora dos folds"],
-                [[r["method"], r["brier"], r["log_loss"]] for r in manifest["calibration_comparison"]],
+                ["Método", "Brier fora dos folds", "Log loss fora dos folds", "ECE fora dos folds"],
+                [
+                    [r["method"], r["metrics"]["brier"], r["metrics"]["log_loss"], r["metrics"]["ece"]]
+                    for r in audit["calibration"]
+                ],
             )
         }
 
@@ -360,8 +450,8 @@ Atribuição e sensibilidade não estabelecem efeito causal.
         f"""
 Escopo {fair["scope"]}, corte {fair["threshold"]:.0%}. Seleção hipotética significa PD abaixo do
 corte. TPR, FPR, FNR e AUC são omitidos quando n < 50 ou qualquer classe tem menos de dez
-observações. IC de seleção pelo método de Wilson. Categorias numéricas incomuns são
-preservadas. A remoção direta da demografia não impede proxies financeiros ou viés de coorte.
+observações. IC de seleção, TPR e FPR pelo método de Wilson. Grupos com menos de dez
+clientes exibem apenas a contagem. Categorias numéricas incomuns são preservadas. A remoção direta da demografia não impede proxies financeiros ou viés de coorte.
 
 {
             table(
@@ -409,7 +499,32 @@ preservadas. A remoção direta da demografia não impede proxies financeiros ou
             )
         }
 
-Diferenças são descrições desta amostra, sem conclusão definitiva sobre equidade.
+A diferença entre PD média e frequência observada tem IC percentílico com
+{fair["calibration_resamples"]} reamostragens pareadas por cliente, seed {fair["seed"]}.
+Resultados com suporte amostral são exibidos abaixo. Diferenças são descrições
+desta amostra, sem conclusão definitiva sobre equidade.
+
+{
+            table(
+                ["Atributo", "Grupo", "PD − evento", "IC 95% calibração", "IC 95% TPR", "IC 95% FPR"],
+                [
+                    [
+                        g[k]
+                        for k in (
+                            "attribute",
+                            "group",
+                            "calibration_gap",
+                            "calibration_ci",
+                            "tpr_ci",
+                            "fpr_ci",
+                        )
+                    ]
+                    for g in fair["groups"]
+                    if g["sufficient"]
+                ],
+            )
+        }
+
 """,
     )
     report(

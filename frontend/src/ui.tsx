@@ -75,12 +75,28 @@ export const feature = (value: string) =>
     score: "Score demonstrativo",
     util_mean: "Utilização média",
     late_fraction: "Frequência de atrasos",
-    late_run_max: "Maior sequência de atrasos",
+    late_run_max: "Maior sequência",
+    late_run_latest: "Sequência recente",
+    late_max: "Maior atraso",
+    late_recoveries: "Recuperações",
+    late_transitions: "Mudanças de atraso",
+    late_change: "Variação de atraso",
+    months_since_late: "Meses desde o atraso",
+    bill_recent_change: "Fatura: variação recente",
+    bill_half_change: "Fatura: variação trimestral",
+    pay_bill_proxy: "Razão pagto./fatura",
+    bill_trend: "Tendência da fatura",
+    pay_trend: "Tendência do pagamento",
+    util_trend: "Tendência de utilização",
     education: "Escolaridade",
     sex: "Sexo",
     age: "Faixa etária",
     marriage: "Estado civil",
   })[value] ?? value.replaceAll("_", " ");
+
+export const calibratorLabel = (method: string) =>
+  ({ raw: "Original", sigmoid: "Sigmoide", isotonic: "Isotônica" })[method] ??
+  method;
 
 export function useApi<T>(path: string) {
   const [state, set] = useState<{ data?: T; error?: string; path?: string }>(

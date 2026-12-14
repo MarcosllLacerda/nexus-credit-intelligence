@@ -9,11 +9,11 @@ de calibração após a comparação e antes do teste final. O ECE soma as difer
 entre PD média e frequência observada em dez bins de largura igual, ponderadas pela contagem.
 Bins vazios são omitidos. O ECE depende da amostra e do binning.
 
-| Método | Brier fora dos folds | Log loss fora dos folds |
-| --- | --- | --- |
-| raw | 0.13342 | 0.42481 |
-| sigmoid | 0.13355 | 0.42513 |
-| isotonic | 0.13447 | 0.45939 |
+| Método | Brier fora dos folds | Log loss fora dos folds | ECE fora dos folds |
+| --- | --- | --- | --- |
+| raw | 0.13342 | 0.42481 | 0.01153 |
+| sigmoid | 0.13355 | 0.42513 | 0.01086 |
+| isotonic | 0.13447 | 0.45939 | 0.01472 |
 
 No teste final, Brier original 0.13457, final 0.13457.
 ECE original 0.01084, final 0.01084.

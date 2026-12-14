@@ -48,4 +48,35 @@ em atraso). A comparação pareada com a reduzida é calculada em validação, 9
 
 A busca manual compara penalização logística, pesos de classe, duas estruturas LightGBM
 e XGBoost ponderado no perfil Full. Não foi feita reamostragem sintética de perfis financeiros.
-Logística C não ponderada e ponderada permitem avaliar o custo do balanceamento no Brier.
+
+
+## Desbalanceamento em treino
+
+Comparação adicional com a mesma regressão logística C e os mesmos 5 folds.
+Pesos, subamostragem da classe majoritária sem reposição e sobreamostragem da minoritária
+com reposição até equilibrar a amostra são aplicados somente no treino de cada fold.
+As métricas são calculadas com predições fora dos folds na prevalência natural
+(22.12%). Precisão e recall usam o corte didático 25%.
+As estratégias são experimentos diagnósticos separados dos candidatos elegíveis.
+
+| Estratégia | ROC-AUC | DP AUC | AP | Precisão | Recall | Brier | ECE | PD média |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| original | 0.77531 | 0.00430 | 0.54005 | 0.49054 | 0.59256 | 0.13569 | 0.00782 | 0.22128 |
+| weighted | 0.77560 | 0.00422 | 0.53685 | 0.25886 | 0.94901 | 0.18366 | 0.21048 | 0.43165 |
+| undersample | 0.77353 | 0.00349 | 0.53270 | 0.25864 | 0.94725 | 0.18558 | 0.21287 | 0.43404 |
+| oversample | 0.77586 | 0.00394 | 0.53627 | 0.25883 | 0.94474 | 0.18343 | 0.20969 | 0.43086 |
+
+| Estratégia | Corte | Precisão | Recall | FP | FN |
+| --- | --- | --- | --- | --- | --- |
+| original | 0.15000 | 0.37445 | 0.74353 | 4945 | 1021 |
+| original | 0.25000 | 0.49054 | 0.59256 | 2450 | 1622 |
+| original | 0.35000 | 0.58557 | 0.47702 | 1344 | 2082 |
+| weighted | 0.15000 | 0.22853 | 0.99272 | 13341 | 29 |
+| weighted | 0.25000 | 0.25886 | 0.94901 | 10817 | 203 |
+| weighted | 0.35000 | 0.33739 | 0.80759 | 6314 | 766 |
+| undersample | 0.15000 | 0.22892 | 0.99246 | 13308 | 30 |
+| undersample | 0.25000 | 0.25864 | 0.94725 | 10809 | 210 |
+| undersample | 0.35000 | 0.33440 | 0.81186 | 6433 | 749 |
+| oversample | 0.15000 | 0.22877 | 0.99196 | 13313 | 32 |
+| oversample | 0.25000 | 0.25883 | 0.94474 | 10770 | 220 |
+| oversample | 0.35000 | 0.33642 | 0.81110 | 6369 | 752 |

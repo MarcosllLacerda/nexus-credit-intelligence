@@ -26,7 +26,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from xgboost import XGBClassifier
 
-from nexus.data import DEMO, FIN, ROOT, SEED, TARGET, features, hash_file, write_json
+from nexus.data import DEMO, FIN, ROOT, SEED, TARGET, features, hash_file, read_membership, write_json
 
 THRESHOLD = 0.25
 BANDS = ["Baixo", "Moderado", "Alto", "Muito alto"]
@@ -77,16 +77,20 @@ def calibrated(method, model, p):
     return p
 
 
-def calibrate(p, y, folds):
-    comparisons = []
+def calibration_oof(p, y, folds):
     for method in ("raw", "sigmoid", "isotonic"):
         oof = np.empty(len(y))
         for train, valid in folds.split(p, y):
             fit = calibration_fit(method, p[train], y[train])
             oof[valid] = calibrated(method, fit, p[valid])
-        comparisons.append(
-            {"method": method, "brier": m.brier_score_loss(y, oof), "log_loss": m.log_loss(y, oof)}
-        )
+        yield method, oof
+
+
+def calibrate(p, y, folds):
+    comparisons = [
+        {"method": method, "brier": m.brier_score_loss(y, oof), "log_loss": m.log_loss(y, oof)}
+        for method, oof in calibration_oof(p, y, folds)
+    ]
     best = min(comparisons, key=lambda row: row["brier"])["method"]
     return best, calibration_fit(best, p, y), comparisons
 
@@ -117,6 +121,17 @@ def evaluations(y, p, threshold=THRESHOLD):
     }
 
 
+def reliability(y, p):
+    """Equal-width bins over [0, 1], including a probability of one in the last bin."""
+    bins = np.minimum((p * 10).astype(int), 9)
+    points = [
+        {"x": float(p[bins == i].mean()), "y": float(y[bins == i].mean()), "count": int((bins == i).sum())}
+        for i in np.unique(bins)
+    ]
+    ece = sum(row["count"] * abs(row["x"] - row["y"]) for row in points) / len(y)
+    return bins, points, ece
+
+
 def curves(y, p):
     fpr, tpr, cut = m.roc_curve(y, p)
     precision, recall, _ = m.precision_recall_curve(y, p)
@@ -125,11 +140,7 @@ def curves(y, p):
         idx = np.unique(np.linspace(0, len(x) - 1, min(len(x), 155)).astype(int))
         return [{a: float(x[i]), b: float(y[i])} for i in idx]
 
-    bins = np.minimum((p * 10).astype(int), 9)
-    cal = [
-        {"x": float(p[bins == i].mean()), "y": float(y[bins == i].mean()), "count": int((bins == i).sum())}
-        for i in np.unique(bins)
-    ]
+    bins, cal, ece = reliability(y, p)
     ordered = np.argsort(-p, kind="stable")
     lift = []
     # Evaluate at the end of tied-score blocks, since tied clients cannot be ranked by score alone.
@@ -148,7 +159,7 @@ def curves(y, p):
         "calibration": cal,
         "lift": lift,
         "distribution": histogram,
-        "ece": sum(r["count"] * abs(r["x"] - r["y"]) for r in cal) / len(y),
+        "ece": ece,
     }
 
 
@@ -293,16 +304,22 @@ def pipeline(estimator, cols):
 STATUS_CATEGORIES = [column for column in FIN if column.startswith("pay_") and "amt" not in column]
 
 
-def load_inputs():
-    frame = pd.read_parquet(ROOT / "silver/clients.parquet").set_index("id")
-    membership = pd.read_parquet(ROOT / "silver/splits.parquet").set_index("id")
-    X = features(frame)
+def load_inputs(partitions=None):
+    manifest = json.loads((ROOT / "bronze/manifest.json").read_text())
+    clients_path = ROOT / "silver/clients.parquet"
+    if manifest.get("clients_sha256") and hash_file(clients_path) != manifest["clients_sha256"]:
+        raise ValueError("A base Silver diverge do manifesto de ingestão.")
+    frame = pd.read_parquet(clients_path).set_index("id")
+    membership = read_membership(ROOT, frame, manifest)
+    if partitions is not None:
+        membership = membership[membership["split"].isin(partitions)]
+        frame = frame.loc[membership.index]
     subsets = {name: group.index for name, group in membership.groupby("split")}
-    return frame, X, subsets
+    return frame, features(frame), subsets
 
 
 def train(profile):
-    frame, X, split = load_inputs()
+    frame, X, split = load_inputs(("train", "validation", "calibration"))
     manifest = json.loads((ROOT / "bronze/manifest.json").read_text())
     if profile != manifest["profile"]:
         raise ValueError("O perfil de treino deve corresponder ao da ingestão.")
@@ -398,6 +415,7 @@ def train(profile):
         "model_sha256": hash_file(MODEL_DIR / "credit.joblib"),
         "dataset_sha256": manifest["sha256"],
         "split_sha256": manifest["split_sha256"],
+        "clients_sha256": manifest.get("clients_sha256"),
         "profile": profile,
         "seed": SEED,
         "calibration_comparison": comparison,
@@ -434,7 +452,12 @@ def train(profile):
 def load_model():
     manifest = json.loads((MODEL_DIR / "manifest.json").read_text())
     data = json.loads((ROOT / "bronze/manifest.json").read_text())
-    if manifest["dataset_sha256"] != data["sha256"] or manifest["split_sha256"] != data["split_sha256"]:
+    if (
+        manifest["dataset_sha256"] != data["sha256"]
+        or manifest["split_sha256"] != data["split_sha256"]
+        or manifest["profile"] != data["profile"]
+        or (manifest.get("clients_sha256") and manifest["clients_sha256"] != data.get("clients_sha256"))
+    ):
         raise ValueError("Modelo incompatível com a ingestão atual.")
     if manifest["model_sha256"] != hash_file(MODEL_DIR / "credit.joblib"):
         raise ValueError("Artefato do modelo divergente do manifesto.")
@@ -443,8 +466,15 @@ def load_model():
 
 def evaluate():
     credit, manifest = load_model()
-    frame, X, split = load_inputs()
+    frame, X, split = load_inputs(("test",))
     idx = split["test"]
+    evaluation_path = MODEL_DIR / "evaluation.json"
+    if evaluation_path.exists():
+        previous = json.loads(evaluation_path.read_text())
+        if previous["model_sha256"] == manifest["model_sha256"]:
+            if previous["rows"] != len(idx):
+                raise ValueError("Avaliação congelada incompatível com o tamanho do teste.")
+            return previous
     y = frame.loc[idx, TARGET].to_numpy()
     raw, p = credit.predict(X.loc[idx])
     n_boot = {"demo": 40, "development": 250, "full": 600}[manifest["profile"]]
@@ -462,7 +492,7 @@ def evaluate():
     for label, preds in (("raw_calibration_fit", raw), ("calibrated_calibration_fit", p)):
         lr = LogisticRegression(C=1000).fit(log_odds(preds).reshape(-1, 1), y)
         outcome[label] = {"intercept": float(lr.intercept_[0]), "slope": float(lr.coef_[0, 0])}
-    write_json(MODEL_DIR / "evaluation.json", outcome)
+    write_json(evaluation_path, outcome)
     mlflow.set_tracking_uri((ROOT / "mlruns").as_uri())
     mlflow.MlflowClient().log_artifact(manifest["id"], str(MODEL_DIR / "evaluation.json"), "test")
     return outcome

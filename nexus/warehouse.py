@@ -20,14 +20,14 @@ MARTS = [
 ]
 
 
-def build():
+def dbt(command):
     env = dict(os.environ, NEXUS_RUNTIME=ROOT.as_posix(), DBT_SEND_ANONYMOUS_USAGE_STATS="false")
     subprocess.run(
         [
             sys.executable,
             "-m",
             "dbt.cli.main",
-            "build",
+            command,
             "--project-dir",
             str(PROJECT / "warehouse"),
             "--profiles-dir",
@@ -36,6 +36,10 @@ def build():
         env=env,
         check=True,
     )
+
+
+def build():
+    dbt("build")
 
 
 def connect(read_only=True):

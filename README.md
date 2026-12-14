@@ -45,6 +45,24 @@ Abra `http://localhost:3000` na máquina que está executando os serviços. Open
 
 Etapas separadas: `acquire`, `ingest --profile ... --zip ...`, `warehouse`, `train --profile ...`, `evaluate`, `publish-data` e `export`. Todos são subcomandos de `python -m nexus`. `publish-data` materializa agregados localmente. MLflow grava runs e versões em `runtime/mlruns` sem servidor externo. Parquet, DuckDB, agregados CSV e o modelo ficam em `runtime/`.
 
+## Atualizar e verificar uma execução já preparada
+
+Para atualizar relatórios e visualizações de um runtime existente, exporte `NEXUS_RUNTIME` com
+o caminho dessa execução e use as etapas abaixo. O modelo e sua avaliação independente são
+reaproveitados.
+
+```sh
+python -m nexus warehouse
+python -m nexus publish-data
+python -m nexus audit-development
+python -m nexus export
+python -m nexus verify-data --zip "/caminho/default+of+credit+card+clients.zip"
+```
+
+No perfil Demo, execute `verify-data` sem ZIP. A verificação confere as exportações que
+alimentam o Power BI. A importação e os cálculos no Power BI Desktop exigem execução no Windows.
+Consulte [a continuação da entrega](docs/CONTINUATION.md) para as evidências.
+
 ## Docker
 
 ```sh
